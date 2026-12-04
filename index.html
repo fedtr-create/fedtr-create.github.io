@@ -73,7 +73,7 @@ body.kb #bar{display:flex}
   <h1>J.A.R.V.I.S.</h1>
   <div style="display:flex;gap:8px">
     <button class="small" id="wake">Hey Jarvis: off</button>
-    <button class="small" id="keybtn">Backend</button>
+    <button class="small" id="keybtn">Link</button>
     <button class="small" id="kb">Type</button>
     <button class="small" id="reset">Reset</button>
   </div>
@@ -90,6 +90,7 @@ body.kb #bar{display:flex}
   <input id="txt" type="text" placeholder="Ask Jarvis anything…" autocomplete="off" enterkeyhint="send">
   <button class="rb" id="send" aria-label="Send">➤</button>
 </div>
+
 <script>
 (function(){
 "use strict";
@@ -145,6 +146,7 @@ function beep(f,d){
 }
 
 /* ---------- the brain ---------- */
+var BACKEND="https://jarvis-backend.fedtr.workers.dev/";
 function getSample(){return Promise.resolve(null)}
 function parseReply(raw){
   var t=String(raw||"").replace(/```json|```/g,"").trim();
@@ -153,31 +155,31 @@ function parseReply(raw){
   return {say:t||"My apologies, sir, I lost my train of thought.",action:null};
 }
 async function think(text){
-  var hist=S.hist.slice(-13,-1).slice(-12).map(function(h){return {role:h.r==="u"?"user":"assistant",content:h.t}});
-  var messages=[
-    {role:"system",content:SYS+"\n\nCurrent date and time: "+new Date().toString()+"\nReturn only the requested JSON object. Ensure it is valid JSON."}
-  ].concat(hist,[{role:"user",content:text}]);
+  /* S.hist already holds this turn's user message as its last entry */
+  var turns=S.hist.slice(-12).map(function(h){return {role:h.r==="u"?"user":"assistant",content:h.t}});
+  if(!turns.length||turns[turns.length-1].role!=="user")turns.push({role:"user",content:text});
+  var last=turns[turns.length-1];
+  last={role:"user",content:last.content+"\n\n(Reply ONLY with the JSON object, with the fields say and action.)"};
+  turns[turns.length-1]=last;
+  var messages=[{role:"system",content:SYS+"\n\nCurrent date and time: "+new Date().toString()}].concat(turns);
   try{
-    var r=await fetch("https://jarvis-backend.fedtr.workers.dev/",{
-      method:"POST",
-      headers:{"content-type":"application/json"},
-      body:JSON.stringify({messages:messages})
-    });
-    var j=await r.json();
-    if(!r.ok||j.error){
+    var r=await fetch(BACKEND,{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({messages:messages,message:text})});
+    var j=null;try{j=await r.json()}catch(e){}
+    if(!r.ok){
       if(r.status===429)return {say:"Too many requests, sir. A moment, please.",action:null};
-      return {say:(j&&j.error)?"The backend reported an error, sir: "+j.error:"The service returned an error, sir.",action:null};
+      return {say:"My backend returned an error, sir.",action:null};
     }
-    return parseReply(j.response||j.reply||"");
-  }catch(e){return {say:"I can’t reach the Jarvis backend, sir. Please check your connection.",action:null}}
+    var raw=j&&(j.response||j.reply);
+    if(!raw)return {say:"My backend sent an empty reply, sir.",action:null};
+    return parseReply(raw);
+  }catch(e){return {say:"I can\u2019t reach my backend, sir.",action:null}}
 }
-async function checkBackend(){
+async function linkCheck(){
   try{
-    var r=await fetch("https://jarvis-backend.fedtr.workers.dev/",{method:"GET"});
-    var j=await r.json();
-    if(r.ok&&j.status==="online")hint("Backend connected. Jarvis is ready, sir.");
-    else hint("The Jarvis backend did not respond as expected.");
-  }catch(e){hint("I can’t reach the Jarvis backend. Check your internet connection.")}
+    var r=await fetch(BACKEND,{method:"GET"});var j=await r.json();
+    addMsg("jv",(j&&j.status==="online")?"Backend link confirmed, sir. All systems online.":"The backend answered, sir, but not as expected.");
+  }catch(e){addMsg("jv","I can\u2019t reach the backend, sir.")}
 }
 
 /* ---------- actions ---------- */
@@ -313,7 +315,7 @@ $("wake").addEventListener("click",function(){
   if(S.wake){hint("Say “Hey Jarvis” followed by your request. Keep this screen open and awake.");getSample();micCheck().then(function(ok){if(ok)startRec();else{S.wake=false;$("wake").classList.remove("on");$("wake").textContent="Hey Jarvis: off";micFail()}})}
   else{hint("Tap the reactor once and just talk. Tap again to stop.");setMode("idle")}
 });
-$("keybtn").addEventListener("click",checkBackend);
+$("keybtn").addEventListener("click",linkCheck);
 $("kb").addEventListener("click",function(){document.body.classList.toggle("kb")});
 $("reset").addEventListener("click",function(){
   S.hist=[];save();$("log").textContent="";$("chips").textContent="";

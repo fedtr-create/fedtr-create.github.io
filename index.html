@@ -73,7 +73,7 @@ body.kb #bar{display:flex}
   <h1>J.A.R.V.I.S.</h1>
   <div style="display:flex;gap:8px">
     <button class="small" id="wake">Hey Jarvis: off</button>
-    <button class="small" id="keybtn">Key</button>
+    <button class="small" id="keybtn">Backend</button>
     <button class="small" id="kb">Type</button>
     <button class="small" id="reset">Reset</button>
   </div>
@@ -90,7 +90,6 @@ body.kb #bar{display:flex}
   <input id="txt" type="text" placeholder="Ask Jarvis anything…" autocomplete="off" enterkeyhint="send">
   <button class="rb" id="send" aria-label="Send">➤</button>
 </div>
-<div id="setup"><div class="card"><h2>CONNECT JARVIS</h2><p>Paste your Anthropic API key. It is saved only on this phone and is never put in the page.</p><input id="key" type="password" placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="savekey">Save</button><p class="fine">Get a key at console.anthropic.com → API keys, and add a little credit. You are billed only for what you use, usually cents.</p></div></div>
 <script>
 (function(){
 "use strict";
@@ -146,9 +145,7 @@ function beep(f,d){
 }
 
 /* ---------- the brain ---------- */
-function getKey(){try{return localStorage.getItem("jv_key")||""}catch(e){return ""}}
 function getSample(){return Promise.resolve(null)}
-function showSetup(){$("setup").classList.add("show");setTimeout(function(){try{$("key").focus()}catch(e){}},50)}
 function parseReply(raw){
   var t=String(raw||"").replace(/```json|```/g,"").trim();
   var a=t.indexOf("{"),b=t.lastIndexOf("}");
@@ -156,26 +153,31 @@ function parseReply(raw){
   return {say:t||"My apologies, sir, I lost my train of thought.",action:null};
 }
 async function think(text){
-  var key=getKey();
-  if(!key){showSetup();return {say:"I need your key first, sir. Please paste it on the screen.",action:null}}
-  var hist=S.hist.slice(-12).map(function(h){return (h.r==="u"?"User: ":"Jarvis: ")+h.t}).join("\n");
-  var body={model:"claude-haiku-5-5",max_tokens:400,
-    system:SYS+"\n\nCurrent date and time: "+new Date().toString(),
-    messages:[{role:"user",content:"Conversation so far:\n"+(hist||"(none)")+"\n\nUser: "+text+"\n\nJSON reply:"}]};
+  var hist=S.hist.slice(-13,-1).slice(-12).map(function(h){return {role:h.r==="u"?"user":"assistant",content:h.t}});
+  var messages=[
+    {role:"system",content:SYS+"\n\nCurrent date and time: "+new Date().toString()+"\nReturn only the requested JSON object. Ensure it is valid JSON."}
+  ].concat(hist,[{role:"user",content:text}]);
   try{
-    var r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{
-      "content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01",
-      "anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify(body)});
+    var r=await fetch("https://jarvis-backend.fedtr.workers.dev/",{
+      method:"POST",
+      headers:{"content-type":"application/json"},
+      body:JSON.stringify({messages:messages})
+    });
     var j=await r.json();
-    if(!r.ok){
-      var em=(j&&j.error&&j.error.message)||"";
-      if(r.status===401){showSetup();return {say:"That key was refused, sir. Please check it.",action:null}}
-      if(/credit|balance/i.test(em))return {say:"The account has run out of credit, sir.",action:null};
+    if(!r.ok||j.error){
       if(r.status===429)return {say:"Too many requests, sir. A moment, please.",action:null};
-      return {say:"The service returned an error, sir.",action:null};
+      return {say:(j&&j.error)?"The backend reported an error, sir: "+j.error:"The service returned an error, sir.",action:null};
     }
-    return parseReply((j.content||[]).map(function(x){return x.text||""}).join(""));
-  }catch(e){return {say:"I can\u2019t reach the network, sir.",action:null}}
+    return parseReply(j.response||j.reply||"");
+  }catch(e){return {say:"I can’t reach the Jarvis backend, sir. Please check your connection.",action:null}}
+}
+async function checkBackend(){
+  try{
+    var r=await fetch("https://jarvis-backend.fedtr.workers.dev/",{method:"GET"});
+    var j=await r.json();
+    if(r.ok&&j.status==="online")hint("Backend connected. Jarvis is ready, sir.");
+    else hint("The Jarvis backend did not respond as expected.");
+  }catch(e){hint("I can’t reach the Jarvis backend. Check your internet connection.")}
 }
 
 /* ---------- actions ---------- */
@@ -311,9 +313,7 @@ $("wake").addEventListener("click",function(){
   if(S.wake){hint("Say “Hey Jarvis” followed by your request. Keep this screen open and awake.");getSample();micCheck().then(function(ok){if(ok)startRec();else{S.wake=false;$("wake").classList.remove("on");$("wake").textContent="Hey Jarvis: off";micFail()}})}
   else{hint("Tap the reactor once and just talk. Tap again to stop.");setMode("idle")}
 });
-$("savekey").addEventListener("click",function(){var v=$("key").value.trim();if(v.length<20)return;try{localStorage.setItem("jv_key",v)}catch(e){}$("key").value="";$("setup").classList.remove("show");addMsg("jv","Connected, sir. Tap the reactor and just talk.")});
-$("keybtn").addEventListener("click",showSetup);
-if(!getKey())showSetup();
+$("keybtn").addEventListener("click",checkBackend);
 $("kb").addEventListener("click",function(){document.body.classList.toggle("kb")});
 $("reset").addEventListener("click",function(){
   S.hist=[];save();$("log").textContent="";$("chips").textContent="";
